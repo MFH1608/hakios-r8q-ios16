@@ -8,7 +8,7 @@ ROOT = sys.argv[1]
 HERE = os.path.dirname(os.path.abspath(__file__))
 XNU = os.path.join(ROOT, "xnu-src/xnu-8796.121.2")
 
-# 1. xnuloader/loader.c: SM8250 io_base (0x00100000..0x40000000) + darwin16 partition (40.6 GiB)
+# 1. xnuloader/loader.c: SM8250 io_base (0x00100000..0x40000000) + dynamic "userdata" partition (zero GPT repartitioning)
 p = os.path.join(ROOT, "xnuloader/loader.c")
 s = open(p).read()
 if '.name = "redwood", .io_base = 0x00400000, .io_size = 0x3FC00000,' in s:
@@ -18,12 +18,23 @@ if '.name = "redwood", .io_base = 0x00400000, .io_size = 0x3FC00000,' in s:
         1,
     )
 s = s.replace('if (SCREEN.base == 0xE1000000ULL)', 'if (SCREEN.base == 0x9C000000ULL)')
-s = s.replace('static const char name[] = "darwin";', 'static const char name[] = "darwin16";')
-s = s.replace('#define BLOCK_DARWIN_FIRST 25374720ULL', '#define BLOCK_DARWIN_FIRST 20575232ULL')
-s = s.replace('#define BLOCK_DARWIN_LAST  30617594ULL', '#define BLOCK_DARWIN_LAST  31218682ULL')
+s = s.replace('static const char name[] = "darwin";', 'static const char name[] = "userdata";')
+# Match stock "userdata" dynamically by name on LUN 0 (works on both 128 GB and 256 GB r8q without GPT edits)
+s = s.replace(
+    'if (memcmp(&info->type_guid, &type, sizeof(type)) != 0)',
+    'if (0 && memcmp(&info->type_guid, &type, sizeof(type)) != 0)',
+)
 s = s.replace(
     'else if (memcmp(&info->unique_guid, &uniq, sizeof(uniq)) != 0)',
     'else if (0 && memcmp(&info->unique_guid, &uniq, sizeof(uniq)) != 0)',
+)
+s = s.replace(
+    'else if (info->start_lba != BLOCK_DARWIN_FIRST || info->end_lba != BLOCK_DARWIN_LAST)',
+    'else if (info->end_lba <= info->start_lba + BLOCK_WRITE_FIRST)',
+)
+s = s.replace(
+    'else if (bp->block_size != 4096 || bp->blocks != BLOCK_DARWIN_LAST - BLOCK_DARWIN_FIRST + 1)',
+    'else if (bp->block_size != 4096 || bp->blocks <= BLOCK_WRITE_FIRST)',
 )
 # Only clean UEFI memory map descriptors when booting on core 0 (avoids unmapped descriptor fault on SM8250 with bootcpu=7)
 s = s.replace(
@@ -53,20 +64,35 @@ s = s.replace(
 )
 open(p, "w").write(s)
 
-# 2. hakios.ufs.c: match "darwin16" partition (LBA 20575232..31218682, 10643451 blocks)
+# 2. hakios.ufs.c: dynamically match stock "userdata" partition on LUN 0 (works on 128 GB & 256 GB r8q)
 p = os.path.join(XNU, "bsd/dev/hakios.ufs.c")
 s = open(p).read()
-s = s.replace('ufs_entry("darwin")', 'ufs_entry("darwin16")')
-s = s.replace('strcmp((const char *)ufs_page->part[i].name, "darwin")', 'strcmp((const char *)ufs_page->part[i].name, "darwin16")')
-s = s.replace('strncmp((const char *)ufs_page->part[i].name, "darwin", 7)', 'strncmp((const char *)ufs_page->part[i].name, "darwin16", 9)')
-s = s.replace('#define UFS_DARWIN_FIRST   25374720ULL', '#define UFS_DARWIN_FIRST   20575232ULL')
-s = s.replace('#define UFS_DARWIN_BLOCKS  5242875ULL', '#define UFS_DARWIN_BLOCKS  10643451ULL')
+s = s.replace('ufs_entry("darwin")', 'ufs_entry("userdata")')
+s = s.replace('strcmp((const char *)ufs_page->part[i].name, "darwin")', 'strcmp((const char *)ufs_page->part[i].name, "userdata")')
+s = s.replace('strncmp((const char *)ufs_page->part[i].name, "darwin", 7)', 'strncmp((const char *)ufs_page->part[i].name, "userdata", 9)')
+s = s.replace(
+    '#define UFS_DARWIN_FIRST   25374720ULL                 /* its first LBA on the unit, as the GPT has it */\n#define UFS_DARWIN_BLOCKS  5242875ULL',
+    'static uint64_t ufs_userdata_first, ufs_userdata_blocks;\n#define UFS_JB_RESERVE     32768ULL /* last 128 MiB reserved for optional read-only jb.apfs */',
+)
+s = s.replace(
+    'else if (ufs_page->part[i].start_lba != UFS_DARWIN_FIRST) {\n'
+    '\t\t\t\twhy = "it does not begin where the table says";\n'
+    '\t\t\t} else if (ufs_page->part[i].blocks != UFS_DARWIN_BLOCKS) {\n'
+    '\t\t\t\twhy = "its size is not what the table says";',
+    'else if (ufs_page->part[i].blocks <= UFS_WRITE_FIRST + UFS_JB_RESERVE) {\n'
+    '\t\t\t\twhy = "userdata partition is too small";\n'
+    '\t\t\t} else {\n'
+    '\t\t\t\tufs_userdata_first = ufs_page->part[i].start_lba;\n'
+    '\t\t\t\tufs_userdata_blocks = ufs_page->part[i].blocks;\n'
+    '\t\t\t}\n'
+    '\t\t\tif (0) {',
+)
 open(p, "w").write(s)
 
-# 2b. userland/src/var_store.c & com.hakios.varstore.plist: persist /private/var into /dev/rufs_darwin16 every 30s
+# 2b. userland/src/var_store.c & com.hakios.varstore.plist: persist /private/var into /dev/rufs_userdata every 30s
 p = os.path.join(ROOT, "userland/src/var_store.c")
 s = open(p).read()
-s = s.replace('#define DEVICE          "/dev/rufs_darwin"', '#define DEVICE          "/dev/rufs_darwin16"')
+s = s.replace('#define DEVICE          "/dev/rufs_darwin"', '#define DEVICE          "/dev/rufs_userdata"')
 open(p, "w").write(s)
 
 p = os.path.join(ROOT, "userland/com.hakios.varstore.plist")
@@ -703,8 +729,8 @@ if "hakios_disk_total_blocks16k" not in s:
     s = s.replace(
         "\t\t\tufs_native_on = true;\n\t\t\tcompare = 0;",
         "\t\t\tufs_native_on = true;\n"
-        "\t\t\tif (ufs_write_part >= 0 && ufs_lun[ufs_write_part] != 0xff) {\n"
-        "\t\t\t\tufshc_set_write_range(ufs_lun[ufs_write_part], (uint32_t)(UFS_DARWIN_FIRST + UFS_WRITE_FIRST), (uint32_t)(UFS_DARWIN_FIRST + UFS_DARWIN_BLOCKS - 1));\n"
+        "\t\t\tif (ufs_write_part >= 0 && ufs_lun[ufs_write_part] != 0xff && ufs_userdata_blocks > UFS_WRITE_FIRST + UFS_JB_RESERVE) {\n"
+        "\t\t\t\tufshc_set_write_range(ufs_lun[ufs_write_part], (uint32_t)(ufs_userdata_first + UFS_WRITE_FIRST), (uint32_t)(ufs_userdata_first + ufs_userdata_blocks - UFS_JB_RESERVE - 1));\n"
         "\t\t\t}\n"
         "\t\t\tcompare = 0;",
         1,
@@ -715,19 +741,19 @@ if "hakios_disk_total_blocks16k" not in s:
         "int hakios_disk_write(uint64_t block16k, const void *buf, uint32_t count16k);\n\n"
         "uint64_t hakios_disk_total_blocks16k(void) {\n"
         "\tif (!ufs_ready || ufs_write_part < 0 || !ufs_native_on || ufs_lun[ufs_write_part] == 0xff) return 0;\n"
-        "\tif (UFS_DARWIN_BLOCKS <= UFS_WRITE_FIRST) return 0;\n"
-        "\treturn (UFS_DARWIN_BLOCKS - UFS_WRITE_FIRST) / 4ULL;\n"
+        "\tif (ufs_userdata_blocks <= UFS_WRITE_FIRST + UFS_JB_RESERVE) return 0;\n"
+        "\treturn (ufs_userdata_blocks - UFS_JB_RESERVE - UFS_WRITE_FIRST) / 4ULL;\n"
         "}\n"
         "int hakios_disk_read(uint64_t block16k, void *buf, uint32_t count16k) {\n"
         "\tuint64_t total = hakios_disk_total_blocks16k();\n"
         "\tif (total == 0 || count16k == 0 || block16k + count16k > total) return EIO;\n"
-        "\tuint64_t lba = UFS_DARWIN_FIRST + UFS_WRITE_FIRST + block16k * 4ULL;\n"
+        "\tuint64_t lba = ufs_userdata_first + UFS_WRITE_FIRST + block16k * 4ULL;\n"
         "\treturn ufshc_read(ufs_lun[ufs_write_part], lba * 4096ULL, (uint8_t *)buf, (uint64_t)count16k * 16384ULL);\n"
         "}\n"
         "int hakios_disk_write(uint64_t block16k, const void *buf, uint32_t count16k) {\n"
         "\tuint64_t total = hakios_disk_total_blocks16k();\n"
         "\tif (total == 0 || count16k == 0 || block16k + count16k > total) return EIO;\n"
-        "\tuint64_t lba = UFS_DARWIN_FIRST + UFS_WRITE_FIRST + block16k * 4ULL;\n"
+        "\tuint64_t lba = ufs_userdata_first + UFS_WRITE_FIRST + block16k * 4ULL;\n"
         "\treturn ufshc_write(ufs_lun[ufs_write_part], lba * 4096ULL, (const uint8_t *)buf, (uint64_t)count16k * 16384ULL);\n"
         "}\n"
     )
@@ -760,26 +786,7 @@ open(p, "w").write(s)
 for f in ("hakios.adsp.c", "hakios.sound.c", "hakios.speaker.c", "hakios.haptic.c"):
     shutil.copyfile(os.path.join(HERE, "drivers", f), os.path.join(XNU, "bsd/dev", f))
 
-# 12. Sileo / Procursus rootless jailbreak: reserve last 128 MiB of darwin16 for jb.apfs and honor base_offset in apfs_vfsops.c
-p = os.path.join(XNU, "bsd/dev/hakios.ufs.c")
-s = open(p).read()
-if "UFS_JB_RESERVE" not in s:
-    s = s.replace(
-        "#define UFS_DARWIN_BLOCKS  10643451ULL",
-        "#define UFS_DARWIN_BLOCKS  10643451ULL\n#define UFS_JB_RESERVE     32768ULL /* last 128 MiB reserved for read-only jb.apfs */",
-        1,
-    )
-    s = s.replace(
-        "(UFS_DARWIN_FIRST + UFS_DARWIN_BLOCKS - 1)",
-        "(UFS_DARWIN_FIRST + UFS_DARWIN_BLOCKS - UFS_JB_RESERVE - 1)",
-    )
-    s = s.replace(
-        "return (UFS_DARWIN_BLOCKS - UFS_WRITE_FIRST) / 4ULL;",
-        "return (UFS_DARWIN_BLOCKS - UFS_JB_RESERVE - UFS_WRITE_FIRST) / 4ULL;",
-        1,
-    )
-    open(p, "w").write(s)
-
+# 12. Sileo / Procursus rootless jailbreak: honor base_offset in apfs_vfsops.c (last 128 MiB of userdata is already reserved by UFS_JB_RESERVE)
 p = os.path.join(XNU, "bsd/miscfs/apfs/apfs_vfsops.c")
 s = open(p).read()
 if "dc->dc_base = base_offset;" not in s and "dc->dc_devblock = devblock;" in s:
