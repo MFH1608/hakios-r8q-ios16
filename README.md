@@ -1,6 +1,6 @@
 # HakiOS iOS 16.5 for Samsung Galaxy S20 FE 4G (`r8q`)
 
-Port of [HakiOS `legacy-hackios`](https://github.com/oosexgang/hakios-xnu-kernel/tree/legacy-hackios) (**iOS 16.5**, `xnu-8796.121.2`) to the **Samsung Galaxy S20 FE 4G (`r8q`, Qualcomm Snapdragon 865 `SM8250`, Adreno 650 `0x06050002`, 6 GB RAM)**.
+Port of [HakiOS `legacy-hackios`](https://github.com/oosexgang/hakios-xnu-kernel/tree/legacy-hackios) (**iOS 16.5**, `xnu-8796.121.2`) to the **Samsung Galaxy S20 FE 4G (`r8q`, Qualcomm Snapdragon 865 `SM8250`, Adreno 650 `0x06050002`, 6/8 GB RAM)**.
 
 No Apple or Qualcomm proprietary files (IPSWs, firmware, DeviceTree binaries) are stored in this repository.
 
@@ -8,7 +8,7 @@ No Apple or Qualcomm proprietary files (IPSWs, firmware, DeviceTree binaries) ar
 - **SoC**: Qualcomm Snapdragon 865 (`SM8250` / `kona`)
 - **GPU**: Adreno 650 (`0x06050002`, 1152 KB GMEM, up to 587 MHz) + Mesa `freedreno` OpenGL ES (`EAGL`)
 - **Display**: Samsung `S6E3FC3` 1080×2400 AMOLED (`cont_splash_region@9c000000`) with SM8250 DPU 6.0 atomic multi-SSPP zero-copy hardware page-flipping (`0x9C000000` ↔ `0x9CA00000`, Write-Combine, 0% tearing), SM8250 DSI0 CMD DMA (`0x0ae94000`) brightness (`DCS 0x51` + `AppleARMBacklight` + `backlight-calibration-parameters` `2..500` nits), and AMOLED sleep/wake (`DCS 0x28`/`0x29`)
-- **Touchscreen**: STMicroelectronics `FTS5CU56A` (`stm,fts_touch`, I2C `0x49`, SDA=GPIO12, SCL=GPIO13, INT=GPIO15, LDO=GPIO92)
+- **Touchscreen**: STMicroelectronics `FTS5CU56A` (`stm,fts_touch`, I2C `0x49`) or Zinitix `ZT7650` (I2C `0x20`) depending on the unit; same GPIOs (SDA=GPIO12, SCL=GPIO13, INT=GPIO15, LDO=GPIO92). `apply_r8q_ios16.py` installs the Zinitix driver by default; set `R8Q_TOUCH=stm_fts` for STM units.
 - **Buttons & Power**: PM8150 Power (`0x008`), PM8150L Volume Up (`0x4c2`), clean Slide-to-Power-Off (`PSCI_SYSTEM_OFF` `0x84000008` after flushing `/private/var`)
 - **Storage & Persistence**: UFS `ufshc@1d84000` installed directly on the stock **`userdata`** partition (`root_apfs=ufs_userdata`, **zero GPT repartitioning required**, works automatically on both 128 GB and 256 GB `r8q` models). Native UFS `WRITE(10)` block-backed persistent `/private/var` via `diskfs=1` (with 24 MiB node + 6 MiB dirent checkpoint buffers so installed apps, settings, and TrollStore data persist across reboots).
 - **Wi-Fi**: Qualcomm QCA6390 (`ath11k` PCIe)
@@ -48,6 +48,8 @@ Copy these files from your phone into your `legacy-hackios` checkout:
 git clone -b legacy-hackios https://github.com/oosexgang/hakios-xnu-kernel legacy-hackios
 git clone https://github.com/LeSteakDePoulet/hakios-r8q-ios16
 python3 hakios-r8q-ios16/apply_r8q_ios16.py ./legacy-hackios
+# For a unit with the STM FTS5CU56A touchscreen instead of Zinitix ZT7650:
+# R8Q_TOUCH=stm_fts python3 hakios-r8q-ios16/apply_r8q_ios16.py ./legacy-hackios
 ```
 
 ### 3. Build Kernel, Loader, and iOS 16.5 Images
@@ -98,3 +100,6 @@ cd legacy-hackios
    adb shell "dd if=/tmp/stock_boot.img of=/dev/block/by-name/boot bs=4M conv=fsync && rm -f /tmp/stock_boot.img"
    ```
 3. In TWRP, choose **Wipe → Format Data** (type `yes`) and reboot to System.
+
+### 8 GB RAM (8/256 GB units)
+`apply_r8q_ios16.py` moves the XNU payload to `0xA8000000` (reservation `0xA8000000–0xAC000000`) and raises `MAX_MEM_SIZE` to 8 GiB, so the runtime window becomes `0xC0000000–0x280000000` = **7168 MiB (7.0 GiB)** instead of 6144 MiB. The matching Mu-Silicium UEFI patch reserves the same region (`XNU_PAYLOAD_BASE 0xA8000000` in `XnuLoader.h` and `MemoryMapLib.c`) and `BootShim.bin` must be built with `-DPAYLOAD_BASE=0xA8000000`; the loader writes its diagnostics to the GPT `logdump` partition.

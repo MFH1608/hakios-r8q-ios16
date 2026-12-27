@@ -62,6 +62,29 @@ s = s.replace(
     '\tif (rd1_size != 0) {\n\t\tif (pi.flashboot_size != 0) {\n\t\t\tmemset((void *)rd1_pa, 0, rd1_size);\n\t\t\tmemcpy((void *)rd1_pa, pi.flashboot, pi.flashboot_size);\n\t\t}\n\t\tprint("resident image at pa %x size %x: it is the root (md0), the payload ramdisk is md1\\n", rd1_pa, rd1_size);',
     1,
 )
+# 1b. 8 GB RAM: move payload into the low free block, raise the window clamp to 8 GiB,
+#     and keep the window above firmware/Samsung reserved RAM.
+if '#define PAYLOAD_BASE        0xA8000000ULL' not in s:
+    s = s.replace('#define PAYLOAD_BASE        0xF0000000ULL', '#define PAYLOAD_BASE        0xA8000000ULL')
+if '#define WINDOW_MIN_BASE' not in s:
+    s = s.replace(
+        '#define MAX_MEM_SIZE        0x180000000ULL        /* 6 GB; the kernel\'s bootstrap page tables cover 8 */',
+        '#define MAX_MEM_SIZE        0x200000000ULL        /* 8 GB; the kernel\'s bootstrap page tables cover 8 */\n'
+        '/* RAM below this is firmware / Samsung reserved memory (TIMA, uh_heap, ...). */\n'
+        '#define WINDOW_MIN_BASE     0x0B1800000ULL        /* first free RAM after uh_heap_region */',
+        1,
+    )
+    s = s.replace(
+        '\t\tlo = (lo + BASE_ALIGN - 1) & ~(BASE_ALIGN - 1);\n\t\thi &= ~(BASE_ALIGN - 1);',
+        '\t\tif (lo < WINDOW_MIN_BASE) {\n\t\t\tlo = WINDOW_MIN_BASE;\n\t\t}\n\t\tlo = (lo + BASE_ALIGN - 1) & ~(BASE_ALIGN - 1);\n\t\thi &= ~(BASE_ALIGN - 1);',
+        1,
+    )
+if 'print_memory_map();' not in s:
+    s = s.replace(
+        '\tprint("platform %s\\n", PLAT->name);\n',
+        '\tprint("platform %s\\n", PLAT->name);\n\tprint_memory_map();\n',
+        1,
+    )
 open(p, "w").write(s)
 
 # 2. hakios.ufs.c: dynamically match stock "userdata" partition on LUN 0 (works on 128 GB & 256 GB r8q)
@@ -292,8 +315,13 @@ for old, new in repls:
     s = s.replace(old, new)
 open(p, "w").write(s)
 
-# 5. hakios.goodix.c: drop in standalone r8q STM FTS5CU56A I2C touchscreen driver
-shutil.copyfile(os.path.join(HERE, "drivers/hakios.stm_fts.c"), os.path.join(XNU, "bsd/dev/hakios.goodix.c"))
+# 5. hakios.goodix.c: drop in standalone r8q I2C touchscreen driver
+#    (Zinitix ZT7650 by default; set R8Q_TOUCH=stm_fts for STM FTS5CU56A units)
+touch_driver = os.environ.get("R8Q_TOUCH", "zt7650")
+if touch_driver not in ("zt7650", "stm_fts"):
+    sys.exit("R8Q_TOUCH must be 'zt7650' or 'stm_fts' (got %r)" % touch_driver)
+touch_src = "hakios.zt7650.c" if touch_driver == "zt7650" else "hakios.stm_fts.c"
+shutil.copyfile(os.path.join(HERE, "drivers", touch_src), os.path.join(XNU, "bsd/dev/hakios.goodix.c"))
 
 # 6. Copy shared SM8250/r8q helper headers & QCA6390 PCIe driver into bsd/dev/
 for f in ("i2c_gpio.h", "cmd_db.h", "rpmh.h", "mmio.h", "time.h", "tlmm.h", "r8q_board_shim.h", "qca6390_pcie.h", "qca6390_pcie.c"):
