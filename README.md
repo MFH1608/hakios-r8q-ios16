@@ -10,7 +10,7 @@ No Apple or Qualcomm proprietary files (IPSWs, firmware, DeviceTree binaries) ar
 - **Display**: Samsung `S6E3FC3` 1080×2400 AMOLED (`cont_splash_region@9c000000`) with SM8250 DPU 6.0 atomic multi-SSPP zero-copy hardware page-flipping (`0x9C000000` ↔ `0x9CA00000`, Write-Combine, 0% tearing), SM8250 DSI0 CMD DMA (`0x0ae94000`) brightness (`DCS 0x51` + `AppleARMBacklight` + `backlight-calibration-parameters` `2..500` nits), and AMOLED sleep/wake (`DCS 0x28`/`0x29`)
 - **Touchscreen**: STMicroelectronics `FTS5CU56A` (`stm,fts_touch`, I2C `0x49`) or Zinitix `ZT7650` (I2C `0x20`) depending on the unit; same GPIOs (SDA=GPIO12, SCL=GPIO13, INT=GPIO15, LDO=GPIO92). `apply_r8q_ios16.py` installs the Zinitix driver by default; set `R8Q_TOUCH=stm_fts` for STM units.
 - **Buttons & Power**: PM8150 Power (`0x008`), PM8150L Volume Up (`0x4c2`), clean Slide-to-Power-Off (`PSCI_SYSTEM_OFF` `0x84000008` after flushing `/private/var`)
-- **Storage & Persistence**: UFS `ufshc@1d84000` uses a dedicated **`hakios`** partition (`root_apfs=ufs_hakios`, `/dev/rufs_hakios`) placed at the start of the original `userdata`. Android keeps the remaining `userdata` partition (~202 GiB with the default 24 GiB `hakios`), so Android and HakiOS can coexist on one device. Native UFS `WRITE(10)` block-backed persistent `/private/var` via `diskfs=1` (with 24 MiB node + 6 MiB dirent checkpoint buffers so installed apps, settings, and TrollStore data persist across reboots).
+- **Storage & Persistence**: UFS `ufshc@1d84000` uses a dedicated **`hakios`** partition (`root_apfs=ufs_hakios`, `/dev/rufs_hakios`) placed at the start of the original `userdata`. Android keeps the remaining `userdata` partition (~162 GiB with the default 64 GiB `hakios`), so Android and HakiOS can coexist on one device. Native UFS `WRITE(10)` block-backed persistent `/private/var` via `diskfs=1` (with 24 MiB node + 6 MiB dirent checkpoint buffers so installed apps, settings, and TrollStore data persist across reboots).
 - **Wi-Fi**: Qualcomm QCA6390 (`ath11k` PCIe)
 - **Battery**: Maxim `MAX77705` fuel gauge (`0x36`) & 2A fast charger (`0x69`) with periodic `WDTCLR` watchdog pet over bit-banged I2C (GPIO 28/29)
 - **Haptics**: Samsung `LINEAR_0832RC` LRA driven by `MAX77705` haptic H-bridge (`0x66`, `pm8150a_l10` / `ldoc10` 3.2V via RPMh VRM) + SM8250 `GCC_GP2` PWM (`0x00165000` → `gpio137`, `M=3`, `N=137` ≈ 164 Hz) via `/dev/hakios-haptic` (`haptic=5`)
@@ -25,10 +25,10 @@ On the 256 GB `r8q` (4096-byte sectors, 238.26 GiB total), the stock GPT has `us
 
 | Partition | Default size | LBA range (default) | GPT type |
 |---|---:|---|---|
-| `hakios` | 24 GiB | `3116288..9407743` | Apple APFS `7c3457ef-0000-11aa-aa11-00306543ecac` |
-| `userdata` | ~202.37 GiB | `9407744..62458874` | original Samsung userdata type/unique GUID preserved |
+| `hakios` | 64 GiB | `3116288..19893503` | Apple APFS `7c3457ef-0000-11aa-aa11-00306543ecac` |
+| `userdata` | ~162.37 GiB | `19893504..62458874` | original Samsung userdata type/unique GUID preserved |
 
-`hakios` starts at the same LBA where `userdata` started, so an existing HakiOS installation (`darwin16.img` at offset 0, persistent var store at 8–12 GiB) stays at the same absolute disk offsets and does **not** need to be reflashed. Only the tail `userdata` is new and must be formatted once for Android. Other sizes (16–32 GiB) are supported; 24 GiB is the recommended default.
+`hakios` starts at the same LBA where `userdata` started, so an existing HakiOS installation (`darwin16.img` at offset 0, persistent var store at 8–12 GiB) stays at the same absolute disk offsets and does **not** need to be reflashed. Only the tail `userdata` is new and must be formatted once for Android. Other sizes (16–64 GiB) are supported; the default is 64 GiB.
 
 The dualboot helper (`dualboot_r8q.sh`) and GPT builder (`mkgpt_dualboot.py`) generate both a primary GPT (LBA 0..5) and a backup GPT (last 5 LBAs) with valid CRCs, preserving the protective MBR and all entries 0..34.
 
@@ -101,8 +101,8 @@ Boot the phone into the existing **OrangeFox recovery** (Volume Up + Power with 
 ```bash
 cd hakios-r8q-ios16
 bash dualboot_r8q.sh backup       # dumps and verifies stock GPT, saves under ../backup/gpt-dualboot/
-bash dualboot_r8q.sh plan 24      # builds new GPT images in memory/disk only, no device writes
-# Review plan output: hakios 24 GiB at LBA 3116288..9407743, userdata ~202.37 GiB at 9407744..62458874
+bash dualboot_r8q.sh plan 64      # builds new GPT images in memory/disk only, no device writes
+# Review plan output: hakios 64 GiB at LBA 3116288..19893503, userdata ~162.37 GiB at 19893504..62458874
 bash dualboot_r8q.sh write --yes  # writes backup GPT then primary GPT, verifies readback
 ```
 After `write --yes`, reboot the phone back into **OrangeFox recovery** so the kernel rereads the new partition table (from the OrangeFox menu, or `adb reboot recovery`). Then verify:

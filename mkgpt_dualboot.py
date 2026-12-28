@@ -12,7 +12,7 @@ written at the beginning of userdata stays in place; `userdata` moves to the tai
 be formatted once for Android.
 
 Usage:
-  mkgpt_dualboot.py --gpt sda_gpt.bin --hakios-gib 24 --out-prefix gpt-dualboot
+  mkgpt_dualboot.py --gpt sda_gpt.bin --hakios-gib 64 --out-prefix gpt-dualboot
 """
 import argparse
 import os
@@ -117,7 +117,7 @@ def make_header(template, current_lba, backup_lba, first_usable, last_usable,
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gpt", required=True, help="stock primary GPT dump (>= 24576 bytes)")
-    ap.add_argument("--hakios-gib", type=int, default=24, help="size of the new hakios partition in GiB")
+    ap.add_argument("--hakios-gib", type=int, default=64, help="size of the new hakios partition in GiB")
     ap.add_argument("--out-prefix", required=True, help="output prefix for .primary.bin and .backup.bin")
     ap.add_argument("--min-userdata-gib", type=int, default=32,
                     help="refuse if the remaining Android userdata would be smaller than this")

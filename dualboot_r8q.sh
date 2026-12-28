@@ -3,7 +3,7 @@
 # phone is booted into OrangeFox recovery (adb available).
 #
 #   dualboot_r8q.sh backup                 dump and verify the current GPT (primary + backup)
-#   dualboot_r8q.sh plan [GIB]             build new GPT images (default 24 GiB hakios), no device writes
+#   dualboot_r8q.sh plan [GIB]             build new GPT images (default 64 GiB hakios), no device writes
 #   dualboot_r8q.sh write --yes            write the generated GPT to /dev/block/sda, verify readback
 #   dualboot_r8q.sh status                 show current GPT and /dev/block/by-name entries on device
 #   dualboot_r8q.sh format-userdata        format the new Android userdata partition as f2fs
@@ -116,7 +116,7 @@ cmd_backup() {
 }
 
 cmd_plan() {
-    local gib=${1:-24}
+    local gib=${1:-64}
     [ -d "$LATEST" ] || die "run 'backup' first"
     local dir="$LATEST"
     python3 "$HERE/mkgpt_dualboot.py" --gpt "$dir/stock-primary-64k.bin" \
