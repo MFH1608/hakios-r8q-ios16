@@ -55,7 +55,7 @@ adb pull /tmp/stock_boot.img ./stock_boot.img
 
 # Back up the original GPT and pull your phone's firmware
 cd hakios-r8q-ios16
-./dualboot_r8q.sh backup
+bash dualboot_r8q.sh backup
 adb shell "mkdir -p /tmp/apnhlos && mount -o ro /dev/block/by-name/apnhlos /tmp/apnhlos; mount /vendor 2>/dev/null"
 ```
 Copy these files from your phone into `legacy-hackios`:
@@ -100,15 +100,15 @@ Expected size: `5224067072` bytes (1,275,407 blocks of 4096).
 Boot the phone into the existing **OrangeFox recovery** (Volume Up + Power with USB connected), then from the host:
 ```bash
 cd hakios-r8q-ios16
-./dualboot_r8q.sh backup       # dumps and verifies stock GPT, saves under ../backup/gpt-dualboot/
-./dualboot_r8q.sh plan 24      # builds new GPT images in memory/disk only, no device writes
+bash dualboot_r8q.sh backup       # dumps and verifies stock GPT, saves under ../backup/gpt-dualboot/
+bash dualboot_r8q.sh plan 24      # builds new GPT images in memory/disk only, no device writes
 # Review plan output: hakios 24 GiB at LBA 3116288..9407743, userdata ~202.37 GiB at 9407744..62458874
-./dualboot_r8q.sh write --yes  # writes backup GPT then primary GPT, verifies readback
+bash dualboot_r8q.sh write --yes  # writes backup GPT then primary GPT, verifies readback
 ```
 After `write --yes`, reboot the phone back into **OrangeFox recovery** so the kernel rereads the new partition table (from the OrangeFox menu, or `adb reboot recovery`). Then verify:
 ```bash
-./dualboot_r8q.sh status       # shows new hakios/userdata sizes and /dev/block/by-name entries
-./dualboot_r8q.sh format-userdata   # formats the new Android userdata as f2fs (once)
+bash dualboot_r8q.sh status       # shows new hakios/userdata sizes and /dev/block/by-name entries
+bash dualboot_r8q.sh format-userdata   # formats the new Android userdata as f2fs (once)
 ```
 `format-userdata` refuses to run if `userdata` is still smaller than 150 GiB, which catches an old/stale partition table.
 
@@ -163,7 +163,7 @@ Expected boot image: exactly `67108864` bytes; `avbtool verify_image` succeeds w
 ### 7. Flash HakiOS and Test
 From OrangeFox (device connected via adb):
 ```bash
-./dualboot_r8q.sh flash-hakios --reboot
+bash dualboot_r8q.sh flash-hakios --reboot
 ```
 The helper flashes `/dev/block/by-name/boot`, verifies SHA-256 readback, clears the recovery flag in `param`, and reboots. On first boot, verify touch, display, 7.0 GiB RAM window, and persistence (`/private/var` writes go to `hakios`). Serial log is available with the existing `serial=3 debug=0x8` cmdline and the `logdump` partition.
 
@@ -172,11 +172,11 @@ Both systems share the `boot` partition; only one is active at a time. **No data
 
 - **To Android**: boot OrangeFox recovery, then:
   ```bash
-  ./dualboot_r8q.sh flash-android --reboot   # flashes backed-up stock_boot.img
+  bash dualboot_r8q.sh flash-android --reboot   # flashes backed-up stock_boot.img
   ```
 - **Back to HakiOS**: boot OrangeFox recovery, then:
   ```bash
-  ./dualboot_r8q.sh flash-hakios --reboot    # flashes Mu-r8q-ios16.dualboot.img
+  bash dualboot_r8q.sh flash-hakios --reboot    # flashes Mu-r8q-ios16.dualboot.img
   ```
 Keep OrangeFox installed; it is the recovery used for both systems. Do not flash TWRP.
 
