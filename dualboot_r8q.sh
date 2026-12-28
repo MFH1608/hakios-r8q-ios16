@@ -208,18 +208,22 @@ for i in range(nent):
         print(f'{i:2d} {name:16s} LBA {f}..{l} ({((l-f+1)*SECTOR)/2**30:.2f} GiB)')
 PY
     echo "--- device by-name ---"
-    adb shell 'ls -l /dev/block/by-name/hakios /dev/block/by-name/userdata /dev/block/by-name/boot 2>&1; blockdev --getsize64 /dev/block/by-name/hakios /dev/block/by-name/userdata 2>&1' || true
+    adb shell 'ls -l /dev/block/by-name/hakios /dev/block/by-name/userdata /dev/block/by-name/boot 2>&1; for d in hakios userdata boot; do p=/dev/block/by-name/$d; [ -e "$p" ] && echo "$d: $(blockdev --getsize64 "$p" 2>/dev/null) bytes"; done' || true
     rm -rf "$dir"
 }
 
 cmd_flash() {
-    local which=$1 img reboot=${2:-}
+    local which=$1 img=$2 reboot=${3:-}
     [ -f "$img" ] || die "missing image $img"
     need_recovery
-    local sum
+    local sum dsum
     sum=$(sha256sum "$img" | awk '{print $1}')
     echo "flashing $img ($(stat -c %s "$img") bytes, sha256 $sum) -> /dev/block/by-name/boot"
-    adb exec-out cat "$img" | adb shell "dd of=/dev/block/by-name/boot bs=65536 conv=fsync" >/dev/null
+    adb push "$img" /tmp/dualboot-boot.img >/dev/null
+    dsum=$(adb shell 'sha256sum /tmp/dualboot-boot.img' | awk '{print $1}' | tr -d '\r')
+    [ "$dsum" = "$sum" ] || die "pushed boot image sha256 mismatch: $dsum != $sum"
+    adb shell "dd if=/tmp/dualboot-boot.img of=/dev/block/by-name/boot bs=65536 conv=fsync && sync" >/dev/null
+    adb shell 'rm -f /tmp/dualboot-boot.img' >/dev/null || true
     local rsum
     rsum=$(adb exec-out "dd if=/dev/block/by-name/boot bs=65536 2>/dev/null" | sha256sum | awk '{print $1}')
     [ "$rsum" = "$sum" ] || die "boot readback sha256 mismatch: $rsum != $sum"
@@ -237,9 +241,14 @@ cmd_format_userdata() {
     size=$(adb shell 'blockdev --getsize64 /dev/block/by-name/userdata' | tr -d '\r')
     echo "userdata size: $size bytes"
     [ "$size" -gt $((150 * 1024 * 1024 * 1024)) ] || die "userdata looks too small/old GPT not reread; reboot recovery first"
-    adb shell 'which mkfs.f2fs || ls -l /sbin/mkfs.f2fs /system/bin/mkfs.f2fs /tmp/mkfs.f2fs 2>/dev/null'
-    # OrangeFox's mkfs.f2fs is normally /sbin/mkfs.f2fs
-    adb shell 'set -e; MK=$(command -v mkfs.f2fs || true); [ -n "$MK" ] || MK=/sbin/mkfs.f2fs; [ -x "$MK" ] || { echo "mkfs.f2fs not found" >&2; exit 1; }; "$MK" -f /dev/block/by-name/userdata; sync'
+    if adb shell 'test -x /system/bin/twrp'; then
+        # OrangeFox maps userdata through dm-5 while mounted; its own formatter unmaps it first.
+        adb shell 'set -e; /system/bin/twrp unmount /data >/dev/null 2>&1 || true; /system/bin/twrp format data'
+        echo "userdata formatted as f2fs (OrangeFox format data; metadata also reset)."
+        return
+    fi
+    # Fallback for a non-OrangeFox recovery that exposes make_f2fs/mkfs.f2fs directly.
+    adb shell 'set -e; MK=""; for b in mkfs.f2fs make_f2fs; do MK=$(command -v "$b" 2>/dev/null || true); [ -n "$MK" ] && break; done; [ -n "$MK" ] || MK=/sbin/mkfs.f2fs; [ -x "$MK" ] || MK=/sbin/make_f2fs; [ -x "$MK" ] || { echo "mkfs.f2fs/make_f2fs not found" >&2; exit 1; }; echo "using $MK"; "$MK" -f /dev/block/by-name/userdata; sync'
     echo "userdata formatted as f2fs."
 }
 

@@ -113,10 +113,10 @@ bash dualboot_r8q.sh format-userdata   # formats the new Android userdata as f2f
 `format-userdata` refuses to run if `userdata` is still smaller than 150 GiB, which catches an old/stale partition table.
 
 ### 5. Write iOS 16.5 to `hakios` (Fresh Install Only)
-If HakiOS was already installed on the old `userdata`, its image is already at the same absolute LBA at the start of `hakios` — **skip this step**. For a fresh install, stream the image directly to the new partition (do not `adb push` a 5.2 GB file to `/tmp`):
+If HakiOS was already installed on the old `userdata`, its image is already at the same absolute LBA at the start of `hakios` — **skip this step**. For a fresh install, push the image to `/data` (not `/tmp`, which is a 3.4 GiB RAM disk) and write it to the new partition:
 ```bash
-adb exec-out cat userland/darwin16.img | \
-  adb shell "dd of=/dev/block/by-name/hakios bs=4M conv=fsync"
+adb push userland/darwin16.img /data/darwin16.img
+adb shell 'sha256sum /data/darwin16.img; dd if=/data/darwin16.img of=/dev/block/by-name/hakios bs=4M conv=fsync; rm -f /data/darwin16.img; sync'
 ```
 Optional `jb.apfs`: write it in the last 128 MiB of `hakios` (`seek = hakios_total_4k_blocks - 32768`). The kernel reserves that tail separately from the persistent store.
 
