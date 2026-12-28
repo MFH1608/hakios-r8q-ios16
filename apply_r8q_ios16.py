@@ -8,7 +8,7 @@ ROOT = sys.argv[1]
 HERE = os.path.dirname(os.path.abspath(__file__))
 XNU = os.path.join(ROOT, "xnu-src/xnu-8796.121.2")
 
-# 1. xnuloader/loader.c: SM8250 io_base (0x00100000..0x40000000) + dynamic "userdata" partition (zero GPT repartitioning)
+# 1. xnuloader/loader.c: SM8250 io_base (0x00100000..0x40000000) + dedicated "hakios" partition (dualboot)
 p = os.path.join(ROOT, "xnuloader/loader.c")
 s = open(p).read()
 if '.name = "redwood", .io_base = 0x00400000, .io_size = 0x3FC00000,' in s:
@@ -18,8 +18,8 @@ if '.name = "redwood", .io_base = 0x00400000, .io_size = 0x3FC00000,' in s:
         1,
     )
 s = s.replace('if (SCREEN.base == 0xE1000000ULL)', 'if (SCREEN.base == 0x9C000000ULL)')
-s = s.replace('static const char name[] = "darwin";', 'static const char name[] = "userdata";')
-# Match stock "userdata" dynamically by name on LUN 0 (works on both 128 GB and 256 GB r8q without GPT edits)
+s = s.replace('static const char name[] = "darwin";', 'static const char name[] = "hakios";')
+# Match the dedicated "hakios" partition dynamically by name on LUN 0 (leaves Android userdata untouched)
 s = s.replace(
     'if (memcmp(&info->type_guid, &type, sizeof(type)) != 0)',
     'if (0 && memcmp(&info->type_guid, &type, sizeof(type)) != 0)',
@@ -87,35 +87,38 @@ if 'print_memory_map();' not in s:
     )
 open(p, "w").write(s)
 
-# 2. hakios.ufs.c: dynamically match stock "userdata" partition on LUN 0 (works on 128 GB & 256 GB r8q)
+# 2. hakios.ufs.c: dynamically match the dedicated "hakios" partition on LUN 0
 p = os.path.join(XNU, "bsd/dev/hakios.ufs.c")
 s = open(p).read()
-s = s.replace('ufs_entry("darwin")', 'ufs_entry("userdata")')
-s = s.replace('strcmp((const char *)ufs_page->part[i].name, "darwin")', 'strcmp((const char *)ufs_page->part[i].name, "userdata")')
-s = s.replace('strncmp((const char *)ufs_page->part[i].name, "darwin", 7)', 'strncmp((const char *)ufs_page->part[i].name, "userdata", 9)')
+s = s.replace('ufs_entry("darwin")', 'ufs_entry("hakios")')
+s = s.replace('strcmp((const char *)ufs_page->part[i].name, "darwin")', 'strcmp((const char *)ufs_page->part[i].name, "hakios")')
+s = s.replace('strncmp((const char *)ufs_page->part[i].name, "darwin", 7)', 'strncmp((const char *)ufs_page->part[i].name, "hakios", 7)')
 s = s.replace(
     '#define UFS_DARWIN_FIRST   25374720ULL                 /* its first LBA on the unit, as the GPT has it */\n#define UFS_DARWIN_BLOCKS  5242875ULL',
     'static uint64_t ufs_userdata_first, ufs_userdata_blocks;\n#define UFS_JB_RESERVE     32768ULL /* last 128 MiB reserved for optional read-only jb.apfs */',
 )
 s = s.replace(
     'else if (ufs_page->part[i].start_lba != UFS_DARWIN_FIRST) {\n'
-    '\t\t\t\twhy = "it does not begin where the table says";\n'
+    '\t\t\t\twhy = "it does not begin where it did";\n'
     '\t\t\t} else if (ufs_page->part[i].blocks != UFS_DARWIN_BLOCKS) {\n'
-    '\t\t\t\twhy = "its size is not what the table says";',
+    '\t\t\t\twhy = "it is not the size it was";',
     'else if (ufs_page->part[i].blocks <= UFS_WRITE_FIRST + UFS_JB_RESERVE) {\n'
-    '\t\t\t\twhy = "userdata partition is too small";\n'
-    '\t\t\t} else {\n'
-    '\t\t\t\tufs_userdata_first = ufs_page->part[i].start_lba;\n'
-    '\t\t\t\tufs_userdata_blocks = ufs_page->part[i].blocks;\n'
-    '\t\t\t}\n'
-    '\t\t\tif (0) {',
+    '\t\t\t\twhy = "hakios partition is too small";',
 )
+if 'ufs_userdata_first = ufs_page->part[i].start_lba;' not in s:
+    s = s.replace(
+        '\t\t\tufs_write_part = (int)i;',
+        '\t\t\tufs_userdata_first = ufs_page->part[i].start_lba;\n'
+        '\t\t\tufs_userdata_blocks = ufs_page->part[i].blocks;\n'
+        '\t\t\tufs_write_part = (int)i;',
+    )
+s = s.replace('(UFS_DARWIN_BLOCKS - UFS_WRITE_FIRST) * 4096 >> 20', '(ufs_userdata_blocks - UFS_WRITE_FIRST) * 4096 >> 20')
 open(p, "w").write(s)
 
-# 2b. userland/src/var_store.c & com.hakios.varstore.plist: persist /private/var into /dev/rufs_userdata every 30s
+# 2b. userland/src/var_store.c & com.hakios.varstore.plist: persist /private/var into /dev/rufs_hakios every 30s
 p = os.path.join(ROOT, "userland/src/var_store.c")
 s = open(p).read()
-s = s.replace('#define DEVICE          "/dev/rufs_darwin"', '#define DEVICE          "/dev/rufs_userdata"')
+s = s.replace('#define DEVICE          "/dev/rufs_darwin"', '#define DEVICE          "/dev/rufs_hakios"')
 open(p, "w").write(s)
 
 p = os.path.join(ROOT, "userland/com.hakios.varstore.plist")
